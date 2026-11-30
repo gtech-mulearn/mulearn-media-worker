@@ -41,7 +41,7 @@ describe("internal endpoints", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ deleted: [KEY, missing] });
     expect(bucket.objects.size).toBe(0);
-    expect(del).toHaveBeenCalledOnce();
+    expect(del).toHaveBeenCalledTimes(2); // the image copy and the remembered not-found
   });
 
   it("batch-delete only accepts storage keys the backend makes", async () => {
@@ -55,7 +55,7 @@ describe("internal endpoints", () => {
   it("invalidate drops the cached copy", async () => {
     const { env, del } = setup();
     expect((await post(env, `/internal/media/${CLAIMS.media_id}/invalidate`, {})).status).toBe(200);
-    expect(del).toHaveBeenCalledOnce();
+    expect(del).toHaveBeenCalledTimes(2); // the image copy and the remembered not-found
     expect((await post(env, "/internal/media/nope/invalidate", {})).status).toBe(404);
   });
 });

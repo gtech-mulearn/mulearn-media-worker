@@ -4,11 +4,12 @@
 //   Deletes R2 objects the backend no longer uses (its media cleanup task).
 //   Answers {"deleted": [...keys]}; the backend removes only those rows.
 // POST /internal/media/<media_id>/invalidate
-//   Drops the edge cache copy of one image (at this location).
+//   Drops the edge cache copy of one image, and any remembered "not found"
+//   answer for it (at this location).
 import type { Config } from "./config";
 import { MEDIA_ID, STORAGE_KEY } from "./grant";
 import { errorSummary, fail, json, safeEqual } from "./http";
-import { cacheKey, edgeCache } from "./serve";
+import { cacheKey, edgeCache, notFoundCacheKey } from "./serve";
 import type { Env } from "./types";
 
 export const MAX_DELETE_KEYS = 100;
@@ -21,7 +22,10 @@ async function dropFromCache(origin: string, mediaIds: string[]): Promise<void> 
   const cache = edgeCache();
   if (!cache) return;
   await Promise.all(
-    mediaIds.filter((id) => MEDIA_ID.test(id)).map((id) => cache.delete(cacheKey(origin, id)).catch(() => false)),
+    mediaIds
+      .filter((id) => MEDIA_ID.test(id))
+      .flatMap((id) => [cacheKey(origin, id), notFoundCacheKey(origin, id)])
+      .map((key) => cache.delete(key).catch(() => false)),
   );
 }
 

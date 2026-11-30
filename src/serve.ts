@@ -17,6 +17,12 @@ export const BROWSER_CACHE_CONTROL = "public, max-age=31536000, immutable";
  * every edge location within a day (an edge purge only reaches one location).
  */
 export const EDGE_CACHE_SECONDS = 86_400;
+/**
+ * How long a "not found" answer from the backend is remembered, so repeated
+ * requests for a fake or not-yet-attached id do not reach the backend each time.
+ * Short, because an image that is attached a moment later must show up soon.
+ */
+export const NOT_FOUND_CACHE_SECONDS = 30;
 
 function notFound(): Response {
   return new Response("Not found", {
@@ -38,6 +44,25 @@ export function edgeCache(): Cache | undefined {
 
 export function cacheKey(origin: string, mediaId: string): Request {
   return new Request(`${origin}/v1/media/${mediaId}`, { method: "GET" });
+}
+
+/** Where a remembered "not found" answer is kept (separate from real images). */
+export function notFoundCacheKey(origin: string, mediaId: string): Request {
+  return new Request(`${origin}/__not-found/v1/media/${mediaId}`, { method: "GET" });
+}
+
+function rememberNotFound(cache: Cache | undefined, origin: string, mediaId: string, ctx?: ExecutionContext): Promise<void> {
+  if (!cache) return Promise.resolve();
+  const marker = new Response("Not found", {
+    status: 404,
+    headers: { "Content-Type": "text/plain", "Cache-Control": `public, max-age=${NOT_FOUND_CACHE_SECONDS}` },
+  });
+  const put = cache.put(notFoundCacheKey(origin, mediaId), marker).catch((e) => console.warn("Cache put failed:", errorSummary(e)));
+  if (ctx) {
+    ctx.waitUntil(put);
+    return Promise.resolve();
+  }
+  return put;
 }
 
 function forBrowser(res: Response, method: string): Response {
@@ -66,6 +91,8 @@ export async function serveMedia(
   if (cache) {
     const hit = await cache.match(key);
     if (hit) return forBrowser(hit, request.method);
+    // Asked about very recently and the backend said no: answer without asking again.
+    if (await cache.match(notFoundCacheKey(url.origin, mediaId))) return notFound();
   }
 
   let resolved;
@@ -75,7 +102,10 @@ export async function serveMedia(
     console.error("Resolve failed:", errorSummary(e));
     return unavailable();
   }
-  if (!resolved || !STORAGE_KEY.test(resolved.storage_key)) return notFound();
+  if (!resolved || !STORAGE_KEY.test(resolved.storage_key)) {
+    await rememberNotFound(cache, url.origin, mediaId, ctx);
+    return notFound();
+  }
 
   let obj: R2ObjectBody | null;
   try {
@@ -84,7 +114,10 @@ export async function serveMedia(
     console.error("R2 read failed:", errorSummary(e));
     return unavailable();
   }
-  if (!obj) return notFound();
+  if (!obj) {
+    await rememberNotFound(cache, url.origin, mediaId, ctx);
+    return notFound();
+  }
 
   const headers = new Headers({
     "Content-Type": obj.httpMetadata?.contentType ?? resolved.mime_type ?? "image/webp",

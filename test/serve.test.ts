@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { BROWSER_CACHE_CONTROL } from "../src/serve";
+import { BROWSER_CACHE_CONTROL, NOT_FOUND_CACHE_SECONDS } from "../src/serve";
 import { CLAIMS, STORAGE_KEY } from "./grant-vector";
 import { baseEnv, fakeBucket, fakeImages, jsonResponse, SERVICE_SECRET } from "./helpers";
 
@@ -90,5 +90,41 @@ describe("GET /v1/media/:id", () => {
     expect(head.status).toBe(200);
     expect(head.headers.get("Content-Length")).toBe("3");
     expect((await get(env, `/v1/media/${ID}`, "POST")).status).toBe(405);
+  });
+
+  it("remembers a not-found answer briefly, so repeats do not reach the backend", async () => {
+    const { env, backend, store } = setup(() => jsonResponse({ error: "Not found" }, 404));
+    expect((await get(env)).status).toBe(404);
+    expect((await get(env)).status).toBe(404);
+    expect((await get(env, `/v1/media/${ID}?x=1`)).status).toBe(404);
+    expect(backend).toHaveBeenCalledTimes(1);
+    const marker = store.get(`https://media.example/__not-found/v1/media/${ID}`);
+    expect(marker?.headers.get("Cache-Control")).toBe(`public, max-age=${NOT_FOUND_CACHE_SECONDS}`);
+    // The browser itself is never told to cache a 404.
+    expect((await get(env)).headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("does not remember a backend outage", async () => {
+    const { env, backend } = setup(() => jsonResponse({}, 500));
+    expect((await get(env)).status).toBe(502);
+    expect((await get(env)).status).toBe(502);
+    expect(backend).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidate clears a remembered not-found, so a just-attached image shows", async () => {
+    let attachedNow = false;
+    const { env, backend } = setup(() => (attachedNow ? attached() : jsonResponse({ error: "Not found" }, 404)));
+    expect((await get(env)).status).toBe(404);
+    attachedNow = true;
+    const inv = await worker.fetch(
+      new Request(`https://media.example/internal/media/${ID}/invalidate`, {
+        method: "POST",
+        headers: { "X-Media-Service-Key": SERVICE_SECRET },
+      }),
+      env,
+    );
+    expect(inv.status).toBe(200);
+    expect((await get(env)).status).toBe(200);
+    expect(backend).toHaveBeenCalledTimes(2);
   });
 });
