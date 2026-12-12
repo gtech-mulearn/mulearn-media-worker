@@ -213,6 +213,8 @@ Without these, the deploy stops and tells you which one is missing.
 | `PUBLIC_BASE_URL` | The start of every image link. | Write it: `https://` + your image address | `https://media-dev.example.com` |
 | `BACKEND_URL` | The backend's address, so the worker can talk to it. | Write it | `https://api-dev.example.com` |
 | `WORKER_DOMAIN` | The web address where the worker runs. | Choose it ([6.4](#64-choose-the-web-addresses)) | `media-worker-dev.example.com` |
+| `WORKER_NAME` | The worker's name in Cloudflare. **Use the same name every time**: a new name creates a second worker. | Choose it once (lowercase letters, numbers and `-`) | `myapp-media-worker` |
+| `R2_BUCKET` | The name of the storage bucket. It is created on the first deploy if it doesn't exist ([6.1](#61-prepare-cloudflare)). | Choose it once | `myapp-media-dev` |
 | Cloudflare login | Lets Wrangler deploy to your account. Not a `.env` line. | Run `npx wrangler login` once | — |
 
 ### 4.2 Optional for a CLI deploy
@@ -220,10 +222,14 @@ Without these, the deploy stops and tells you which one is missing.
 | Setting | What it is | When you need it | If you leave it out |
 |---|---|---|---|
 | `MEDIA_DOMAIN` | A second web address, used only for image links | You want separate upload and image addresses | Only `WORKER_DOMAIN` is used |
-| `R2_BUCKET` | The name of the storage bucket | The name is different from `wrangler.toml` | The `bucket_name` in `wrangler.toml` is used (one for dev, one for production) |
 | `CLOUDFLARE_ACCOUNT_ID` | Which Cloudflare account to use | Your login can see more than one account | Wrangler uses your only account, or asks you |
 | `CLOUDFLARE_API_TOKEN` | A Cloudflare password for tools | You deploy without a browser, for example from a server | The `npx wrangler login` login is used |
 | `WEBP_QUALITY` | Image quality, from 1 to 100 | You want smaller or sharper images | It is already set to `85` in `wrangler.toml` |
+
+> **Why are `WORKER_NAME` and `R2_BUCKET` required?** `wrangler.toml` only holds **example**
+> names (`example-media-worker`, `example-media-dev` and so on). A deploy never uses a name that
+> starts with `example-`: it stops and asks for the real one. So no worker or bucket can ever be
+> created with an example name by mistake.
 
 ### 4.3 Only for the optional GitHub CI/CD
 
@@ -360,7 +366,8 @@ First, write down your values. The examples below are used throughout this guide
 
 | What | Dev example | Production example |
 |---|---|---|
-| Bucket name | `example-media-dev` | `example-media-prod` |
+| Worker name (`WORKER_NAME`) | `myapp-media-worker` | `myapp-media-worker-prod` |
+| Bucket name (`R2_BUCKET`) | `myapp-media-dev` | `myapp-media-prod` |
 | Worker address (`WORKER_DOMAIN`) | `media-worker-dev.example.com` | `media-worker.example.com` |
 | Image address (`MEDIA_DOMAIN`, optional) | `media-dev.example.com` | `media.example.com` |
 | Backend address | `https://api-dev.example.com` | `https://api.example.com` |
@@ -374,12 +381,11 @@ First, write down your values. The examples below are used throughout this guide
    - **It exists:** it is used as it is. Nothing is changed, and no data is touched.
    - **It doesn't exist:** a new, empty, **private** bucket with exactly that name is created.
 
-   The name comes from `R2_BUCKET` or, if that is empty, from the `bucket_name` in `wrangler.toml`
-   (a separate one for dev and for production).
+   The name comes from `R2_BUCKET`: use a different one for dev and for production.
 
    > ⚠️ **Check the name carefully.** A typo in `R2_BUCKET` creates a **new, empty** bucket with
    > the wrong name, and the existing images then show "Not found". The deploy always prints the
-   > name it uses, for example `R2 bucket "example-media-dev" exists.` If you see
+   > name it uses, for example `R2 bucket "myapp-media-dev" exists.` If you see
    > `Creating it...` when you expected the bucket to exist, stop and check the name.
 
    You can still create the bucket by hand instead: **R2** → **Create bucket**.
@@ -452,10 +458,11 @@ ALLOWED_ORIGINS=https://dev.example.com,http://localhost:3000
 PUBLIC_BASE_URL=https://media-dev.example.com
 BACKEND_URL=https://api-dev.example.com
 WORKER_DOMAIN=media-worker-dev.example.com
+WORKER_NAME=myapp-media-worker
+R2_BUCKET=myapp-media-dev
 
 # ---- Optional ----
 MEDIA_DOMAIN=media-dev.example.com
-R2_BUCKET=example-media-dev
 ```
 
 Tips:
@@ -524,7 +531,8 @@ automatically after a push.
    | **Secret** | `MEDIA_SERVICE_SECRET` | from [5, step 4](#5-how-to-make-the-keys) |
    | **Secret** | `CLOUDFLARE_API_TOKEN` | from step 1 above |
    | **Secret** | `CLOUDFLARE_ACCOUNT_ID` | from step 2 above |
-   | Secret or variable | `R2_BUCKET` | `example-media-dev` |
+   | Secret or variable | `R2_BUCKET` | `myapp-media-dev` |
+   | Variable | `WORKER_NAME` | `myapp-media-worker` |
    | Variable | `GRANT_PUBLIC_KEYS` | from [5, step 3](#5-how-to-make-the-keys) |
    | Variable | `ALLOWED_ORIGINS` | `https://dev.example.com,http://localhost:3000` |
    | Variable | `PUBLIC_BASE_URL` | `https://media-dev.example.com` |
@@ -590,27 +598,30 @@ npm run deploy                # deploys the dev worker
 Behind the scenes, `npm run deploy`:
 
 1. reads your `.env` and stops if a required setting is missing;
-2. **checks the R2 bucket** (`R2_BUCKET`, or the dev `bucket_name` in `wrangler.toml`):
+2. uses `WORKER_NAME` and `R2_BUCKET` as the real names, and stops if either is missing or is an
+   example name;
+3. **checks the R2 bucket** (`R2_BUCKET`):
    - if a bucket with that name **exists**, it is used as it is;
    - if it **doesn't exist**, it is **created** (private);
    - if the check fails for any other reason, for example you're not logged in or it's the wrong
      account, the deploy **stops**, and nothing is created;
    - in a `--dry-run`, nothing is created. It only prints whether the bucket would be created;
-3. sends the settings to Cloudflare safely (as a temporary file that it deletes afterwards);
-4. connects your `WORKER_DOMAIN` (and `MEDIA_DOMAIN`) to the worker.
+4. sends the settings to Cloudflare safely (as a temporary file that it deletes afterwards);
+5. connects your `WORKER_DOMAIN` (and `MEDIA_DOMAIN`) to the worker.
 
 What you see when the bucket already exists:
 
 ```
-R2 bucket "example-media-dev" exists.
-R2 bucket for this deploy: example-media-dev
+Worker for this deploy: myapp-media-worker
+R2 bucket "myapp-media-dev" exists.
+R2 bucket for this deploy: myapp-media-dev
 ```
 
 And when it was missing:
 
 ```
-R2 bucket "example-media-dev" does not exist. Creating it...
-Created R2 bucket "example-media-dev" (private: no public URL, no custom domain).
+R2 bucket "myapp-media-dev" does not exist. Creating it...
+Created R2 bucket "myapp-media-dev" (private: no public URL, no custom domain).
 ```
 
 ### 7.4 Deploy production
@@ -642,19 +653,19 @@ node -e "console.log(JSON.stringify(process.argv[1]))" '<paste the output of sec
 that name exists**. An existing bucket is left as it is.
 
 ```bash
-node scripts/ensure-bucket.mjs production                       # uses the production bucket_name in wrangler.toml
-node scripts/ensure-bucket.mjs production example-media-prod    # or name it yourself
-node scripts/ensure-bucket.mjs production --dry-run             # only check; create nothing
+node scripts/ensure-bucket.mjs production myapp-media-prod              # check, and create if missing
+node scripts/ensure-bucket.mjs production myapp-media-prod --dry-run    # only check; create nothing
 ```
 
-**Set the production bucket name.** You can skip this if `wrangler.toml` already has the right
-name under `[env.production]`. Use the same name as in the step above.
+**Fill in the real names.** Give the production bucket name (the same as above) and the production
+worker name. Use the same worker name every time.
 
 ```bash
-node scripts/deploy-config.mjs production example-media-prod
+node scripts/deploy-config.mjs production myapp-media-prod myapp-media-worker-prod
 ```
 
-This creates a temporary file, `wrangler.deploy.toml`.
+This creates a temporary file, `wrangler.deploy.toml`, with the real names. `wrangler.toml` itself
+is not changed.
 
 **3. Deploy:**
 
@@ -662,7 +673,6 @@ This creates a temporary file, `wrangler.deploy.toml`.
 npx wrangler deploy --config wrangler.deploy.toml --env production --domain media-worker.example.com --domain media.example.com --secrets-file secrets.json
 ```
 
-- If you skipped "Set the production bucket name", remove `--config wrangler.deploy.toml`.
 - If you use only one address, remove the second `--domain …`.
 - To practise first, add `--dry-run` at the end. Nothing is uploaded.
 
@@ -750,6 +760,7 @@ For **production**, add `--env production` to any `npx wrangler` command.
 | The deploy says **`Creating it...`** but the bucket should already exist | A typo in `R2_BUCKET`, or you're in a different Cloudflare account | Stop. Check the name in **R2 → Overview** and run `npx wrangler whoami`. Delete the wrongly created empty bucket in **R2** |
 | The deploy says **`R2 bucket '...' not found`** | The bucket was deleted after the check, or it is in another account | Run the deploy again (it creates the bucket), and check the account with `npx wrangler whoami` |
 | The deploy fails on the **domain** | A DNS record with that name already exists | Delete that record ([6.4](#64-choose-the-web-addresses)) and deploy again |
+| The deploy says **`Set WORKER_NAME`** or **`Set R2_BUCKET`** | `wrangler.toml` only has example names | Add the real `WORKER_NAME` and `R2_BUCKET` to `.env` ([6.5](#65-fill-in-the-workers-env)) |
 | The deploy says a setting **is missing in .env** | `.env` is incomplete | Fill in every required setting ([4.1](#41-required-for-a-cli-deploy)) |
 | An upload fails with **502 backend_unavailable** | The worker can't reach the backend | Check `BACKEND_URL`. It must be a public `https://` address. Then try the same upload again |
 | An upload fails with **409 upload_not_accepted** | More than 15 minutes passed between getting the pass and uploading | Start the upload again |
@@ -853,7 +864,7 @@ vector in `utils/tests/media_grant_vector.py`. If either side changes the format
 | `src/config.ts` | Reads and checks every setting |
 | `scripts/grant-public-key.mjs` | Makes `GRANT_PUBLIC_KEYS` from a key file |
 | `scripts/deploy-dev.mjs` | `npm run deploy` (dev) |
-| `scripts/deploy-config.mjs` | Puts the bucket name into a temporary deploy config |
+| `scripts/deploy-config.mjs` | Puts the real worker and bucket names into a temporary deploy config; refuses `example-` names |
 | `scripts/ensure-bucket.mjs` | Creates the R2 bucket only if no bucket with that name exists (tests in `test/ensure-bucket.test.ts`) |
 | `scripts/wrangler.mjs` | Runs the local Wrangler without a shell |
 | `.github/workflows/deploy.yml` | Optional CI/CD: `dev-server` branch → dev, `production` branch → production; pull requests only run the checks |

@@ -3,7 +3,8 @@
 //   node scripts/ensure-bucket.mjs <env> [bucket] [--dry-run]
 //
 //   <env>      dev or production
-//   [bucket]   R2 bucket name. Empty = the bucket_name in wrangler.toml for <env>.
+//   [bucket]   R2 bucket name (R2_BUCKET). Required while wrangler.toml only has an
+//              example name ("example-..."), which is never used.
 //   --dry-run  only report; never create anything.
 //
 // Used by scripts/deploy-dev.mjs (npm run deploy), .github/workflows/deploy.yml
@@ -16,7 +17,7 @@
 // Only "the bucket does not exist" (Cloudflare code 10006) leads to a create.
 // Any other failure (not logged in, wrong account, network) stops the deploy,
 // so a broken login can never be mistaken for a missing bucket.
-import { BUCKET_NAME, resolveBucket } from "./deploy-config.mjs";
+import { BUCKET_NAME, isExample, resolveBucket } from "./deploy-config.mjs";
 import { runWrangler } from "./wrangler.mjs";
 
 /** Cloudflare API: "The specified bucket does not exist." */
@@ -49,6 +50,9 @@ function summary(output) {
 export function ensureBucket(name, { dryRun = false, run = (args) => runWrangler(args, { capture: true }), log = console.error } = {}) {
   if (typeof name !== "string" || !BUCKET_NAME.test(name)) {
     throw new BucketError(`"${name}" is not a valid R2 bucket name (3-63 lowercase letters, numbers and hyphens)`);
+  }
+  if (isExample(name)) {
+    throw new BucketError(`"${name}" is an example name. Set R2_BUCKET to the real bucket name`);
   }
 
   const info = run(["r2", "bucket", "info", name, "--json"]);
@@ -91,7 +95,7 @@ if (process.argv[1]?.endsWith("ensure-bucket.mjs")) {
     if (envName !== "dev" && envName !== "production") {
       throw new BucketError("Usage: node scripts/ensure-bucket.mjs <dev|production> [bucket] [--dry-run]");
     }
-    ensureBucket(resolveBucket(envName === "dev" ? "" : envName, bucket), { dryRun });
+    ensureBucket(resolveBucket(envName, bucket), { dryRun });
   } catch (e) {
     console.error(e.message);
     process.exit(1);

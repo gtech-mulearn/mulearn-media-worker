@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveBucket } from "../scripts/deploy-config.mjs";
+import { resolveBucket, resolveWorkerName } from "../scripts/deploy-config.mjs";
 import { BucketError, ensureBucket, type WranglerResult } from "../scripts/ensure-bucket.mjs";
 
 // Real wrangler 4.160 output (shortened), as seen on the command line.
@@ -98,6 +98,12 @@ describe("ensureBucket", () => {
     expect(w.calls).toHaveLength(1);
   });
 
+  it("refuses an example bucket name before calling wrangler", () => {
+    const w = fakeWrangler();
+    expect(() => ensureBucket("example-media-dev", { run: w.run, log: quiet })).toThrow(/example name/);
+    expect(w.calls).toHaveLength(0);
+  });
+
   it.each(["", "ab", "Has-Capitals", "-leading", "trailing-", "under_score", "a".repeat(64), "with space"])(
     "refuses the invalid name %j before calling wrangler",
     (name) => {
@@ -108,18 +114,56 @@ describe("ensureBucket", () => {
   );
 });
 
-describe("resolveBucket (the bucket that is checked is the bucket that is deployed)", () => {
-  it("uses wrangler.toml when no name is given", () => {
-    expect(resolveBucket("", "")).toBe("mulearn-media-dev");
-    expect(resolveBucket("production", "")).toBe("mulearn-media-prod");
+const TOML = (dev: string, prodName: string, prodBucket: string) => `
+name = "${dev.split("|")[0]}"
+main = "src/index.ts"
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "${dev.split("|")[1]}"
+[env.production]
+name = "${prodName}"
+[[env.production.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "${prodBucket}"
+`;
+const EXAMPLES = TOML("example-media-worker|example-media-dev", "example-media-worker-prod", "example-media-prod");
+const REAL = TOML("real-worker|real-bucket-dev", "real-worker-prod", "real-bucket-prod");
+
+describe("resolveBucket / resolveWorkerName (the names checked are the names deployed)", () => {
+  it("the committed wrangler.toml only holds example names, so a real one must be given", () => {
+    expect(() => resolveBucket("", "")).toThrow(/Set R2_BUCKET: .*example R2 bucket name "example-media-dev"/);
+    expect(() => resolveBucket("production", "")).toThrow(/Set R2_BUCKET: .*example R2 bucket name "example-media-prod"/);
+    expect(() => resolveWorkerName("", "")).toThrow(/Set WORKER_NAME: .*example worker name "example-media-worker"/);
+    expect(() => resolveWorkerName("production", "")).toThrow(/Set WORKER_NAME/);
   });
 
-  it("uses the given name", () => {
-    expect(resolveBucket("", "other-bucket")).toBe("other-bucket");
+  it("uses the given names", () => {
+    expect(resolveBucket("", "my-bucket")).toBe("my-bucket");
+    expect(resolveBucket("dev", "my-bucket", EXAMPLES)).toBe("my-bucket");
+    expect(resolveWorkerName("production", "my-worker-prod")).toBe("my-worker-prod");
   });
 
-  it("refuses an invalid name and an unknown environment", () => {
-    expect(() => resolveBucket("", "Bad_Name")).toThrow(/not a valid bucket name/);
-    expect(() => resolveBucket("staging", "")).toThrow(/no \[env.staging\] section/);
+  it("uses real names written in wrangler.toml when none is given", () => {
+    expect(resolveBucket("", "", REAL)).toBe("real-bucket-dev");
+    expect(resolveBucket("production", "", REAL)).toBe("real-bucket-prod");
+    expect(resolveWorkerName("", "", REAL)).toBe("real-worker");
+    expect(resolveWorkerName("production", "", REAL)).toBe("real-worker-prod");
+  });
+
+  it("refuses an example name even when it is given on purpose", () => {
+    expect(() => resolveBucket("", "example-media-dev", REAL)).toThrow(/is an example name/);
+    expect(() => resolveWorkerName("", "example-media-worker", REAL)).toThrow(/is an example name/);
+  });
+
+  it("refuses invalid names and an unknown environment", () => {
+    expect(() => resolveBucket("", "Bad_Name")).toThrow(/not a valid R2 bucket name/);
+    expect(() => resolveWorkerName("", "Bad Name")).toThrow(/not a valid worker name/);
+    expect(() => resolveWorkerName("", "-leading")).toThrow(/not a valid worker name/);
+    expect(() => resolveBucket("staging", "x-bucket")).toThrow(/no \[env.staging\] section/);
+  });
+
+  it("refuses a wrangler.toml section with no name", () => {
+    const noName = REAL.replace('name = "real-worker-prod"\n', "");
+    expect(() => resolveWorkerName("production", "", noName)).toThrow(/Set WORKER_NAME: .*has no worker name/);
   });
 });

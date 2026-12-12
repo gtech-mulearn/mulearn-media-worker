@@ -75,8 +75,9 @@ jobs:
 
       # Custom domains come from variables, not wrangler.toml: WORKER_DOMAIN (uploads
       # and images) and, optionally, MEDIA_DOMAIN (a second domain for image links).
-      # The R2 bucket name comes from R2_BUCKET (secret or variable); if it is not
-      # set, the name in wrangler.toml is used.
+      # The R2 bucket name comes from R2_BUCKET (secret or variable) and the worker
+      # name from WORKER_NAME (variable). wrangler.toml only has example names,
+      # which are refused, so both must be set.
       - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -84,10 +85,11 @@ jobs:
           WORKER_DOMAIN: ${{ vars.WORKER_DOMAIN }}
           MEDIA_DOMAIN: ${{ vars.MEDIA_DOMAIN }}
           R2_BUCKET: ${{ secrets.R2_BUCKET || vars.R2_BUCKET }}
+          WORKER_NAME: ${{ vars.WORKER_NAME }}
           TARGET_ENV: ${{ github.ref_name == 'production' && 'production' || '' }}
         run: |
           if [ -z "$WORKER_DOMAIN" ]; then echo "::error::WORKER_DOMAIN is not set for this environment"; exit 1; fi
-          config=$(node scripts/deploy-config.mjs "$TARGET_ENV" "$R2_BUCKET")
+          config=$(node scripts/deploy-config.mjs "$TARGET_ENV" "$R2_BUCKET" "$WORKER_NAME")
           domains=(--domain "$WORKER_DOMAIN")
           if [ -n "$MEDIA_DOMAIN" ]; then domains+=(--domain "$MEDIA_DOMAIN"); fi
           npx wrangler deploy --config "$config" --env "$TARGET_ENV" "${domains[@]}" --secrets-file secrets.json

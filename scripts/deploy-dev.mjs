@@ -1,5 +1,6 @@
 // Local deploy of the dev worker: `npm run deploy`.
-// Reads .env, creates the R2 bucket if it does not exist yet, passes
+// Reads .env (WORKER_NAME and R2_BUCKET give the real names), creates the R2
+// bucket if it does not exist yet, passes
 // WORKER_DOMAIN as --domain, and uploads only the worker's secrets (as JSON, so
 // # " $ in values are not mangled by Wrangler's .env parser).
 // CI does the same thing in .github/workflows/deploy.yml.
@@ -7,7 +8,7 @@
 // Extra arguments go to `wrangler deploy`, e.g. `npm run deploy -- --dry-run`.
 // With --dry-run nothing is created or uploaded.
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
-import { DEPLOY_CONFIG, resolveBucket, writeDeployConfig } from "./deploy-config.mjs";
+import { DEPLOY_CONFIG, resolveBucket, resolveWorkerName, writeDeployConfig } from "./deploy-config.mjs";
 import { ensureBucket } from "./ensure-bucket.mjs";
 import { EnvFileError, parseEnvFile } from "./env-file.mjs";
 import { runWrangler } from "./wrangler.mjs";
@@ -36,11 +37,17 @@ const domains = ["--domain", env.WORKER_DOMAIN, ...(env.MEDIA_DOMAIN ? ["--domai
 const extraArgs = process.argv.slice(2);
 const dryRun = extraArgs.includes("--dry-run");
 
-// Optional R2_BUCKET in .env replaces the bucket name in wrangler.toml for this deploy.
-// Check (and if needed create) it before anything is written or uploaded.
+// WORKER_NAME and R2_BUCKET in .env give the real names; wrangler.toml only has
+// examples, which are refused. Check (and if needed create) the bucket before
+// anything is written or uploaded.
+const workerNameSetting = env.WORKER_NAME ?? "";
+const bucketSetting = env.R2_BUCKET ?? "";
 let bucket;
+let workerName;
 try {
-  bucket = resolveBucket("", env.R2_BUCKET ?? "");
+  workerName = resolveWorkerName("", workerNameSetting);
+  bucket = resolveBucket("", bucketSetting);
+  console.log(`Worker for this deploy: ${workerName}`);
   ensureBucket(bucket, { dryRun });
 } catch (e) {
   fail(e.message);
@@ -49,7 +56,7 @@ try {
 const file = "secrets.json";
 try {
   writeFileSync(file, JSON.stringify(Object.fromEntries(SECRETS.map((k) => [k, env[k]]))), { mode: 0o600 });
-  writeDeployConfig("", env.R2_BUCKET ?? "");
+  writeDeployConfig("", bucketSetting, workerNameSetting);
   console.log(`R2 bucket for this deploy: ${bucket}`);
   // --env "" targets the top-level (dev) config.
   const r = runWrangler(["deploy", "--config", DEPLOY_CONFIG, "--env", "", ...domains, "--secrets-file", file, ...extraArgs]);

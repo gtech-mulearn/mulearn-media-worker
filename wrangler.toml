@@ -9,8 +9,13 @@
 #
 # Top level = dev (branch dev-server). [env.production] = production (branch production).
 # Wrangler does not copy vars or bindings into [env.*], so production repeats them.
+#
+# The worker names and bucket names below are EXAMPLES (they start with "example-").
+# The real ones come from WORKER_NAME and R2_BUCKET (.env, GitHub, or the deploy
+# command). A deploy refuses to use an "example-" name, so it can never create a
+# worker or bucket with one. See README section 4.
 
-name = "mulearn-media-worker"
+name = "example-media-worker"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
@@ -22,7 +27,7 @@ compatibility_date = "2025-01-01"
 # Only this binding can read or write it.
 [[r2_buckets]]
 binding = "BUCKET"
-bucket_name = "mulearn-media-dev"
+bucket_name = "example-media-dev"
 
 [images]
 binding = "IMAGES"
@@ -44,12 +49,11 @@ persist = true
 
 # ---------------- production ----------------
 [env.production]
-name = "mulearn-media-worker-prod"
+name = "example-media-worker-prod"
 
 [[env.production.r2_buckets]]
 binding = "BUCKET"
-# TODO(production): create this bucket (or replace the name) before the first production deploy.
-bucket_name = "mulearn-media-prod"
+bucket_name = "example-media-prod"
 
 [env.production.images]
 binding = "IMAGES"
