@@ -1,9 +1,9 @@
-# mulearn-media-worker
+# Media worker
 
-This is the service that **stores and shows images** for mulearn: for example, the cover image
+This is the service that **stores and shows images** for the app: for example, the cover image
 and icon of an Interest Group (IG).
 
-It runs on **Cloudflare** (a cloud company), not on the mulearn backend server. Images are kept
+It runs on **Cloudflare** (a cloud company), not on the backend server. Images are kept
 in Cloudflare's file storage, called **R2**.
 
 > **In one sentence:** the backend says *who* may upload an image, and this service checks the
@@ -34,8 +34,8 @@ You don't need to know these beforehand. Come back here whenever a word is uncle
 
 | Word | What it means |
 |---|---|
-| **Backend** | The main mulearn server (Django). It knows the users, IGs and permissions. |
-| **Frontend** | The mulearn website that people open in the browser. |
+| **Backend** | The main app server (Django). It knows the users, IGs and permissions. |
+| **Frontend** | The website that people open in the browser. |
 | **Worker** | A small program that runs on Cloudflare's servers. **This repository is the worker.** |
 | **R2** / **bucket** | Cloudflare's file storage. A *bucket* is one storage folder. Ours is **private**: only the worker can open it. |
 | **Deploy** | Putting the latest code online so people can use it. |
@@ -48,7 +48,7 @@ You don't need to know these beforehand. Come back here whenever a word is uncle
 | **Upload pass** | A short-lived permission slip (5 minutes) that the backend gives the browser to upload **one** image. Technically it is a signed JWT, also called a *grant*. |
 | **JWT** | A standard format for signed tokens, like a ticket with a tamper-proof stamp. |
 | **Media id** | The public name of an image, like `med_Q8vK2…`. It is the only thing the browser sees. |
-| **Domain** | A web address such as `media-dev.mulearn.org`. |
+| **Domain** | A web address such as `media-dev.example.com`. |
 | **Cache** | A saved copy kept close to the user, so the image loads fast the next time. |
 | **dev / production** | Two separate copies of everything: **dev** for testing, **production** for real users. They use **different keys**. |
 
@@ -103,7 +103,7 @@ Three important ideas:
      "response": {
        "media_id": "med_Q8vK2…",
        "upload_id": "upl_H3pZ…",
-       "upload_url": "https://media-worker-dev.mulearn.org/v1/uploads/upl_H3pZ…",
+       "upload_url": "https://media-worker-dev.example.com/v1/uploads/upl_H3pZ…",
        "upload_token": "eyJhbGciOiJFUzI1NiIs…",
        "expires_in": 300,
        "max_bytes": 5242880,
@@ -129,7 +129,7 @@ Three important ideas:
     **24 hours** to save it on the IG.
 13. **The worker replies to the website:**
     ```json
-    {"media_id": "med_Q8vK2…", "url": "https://media-dev.mulearn.org/v1/media/med_Q8vK2…",
+    {"media_id": "med_Q8vK2…", "url": "https://media-dev.example.com/v1/media/med_Q8vK2…",
      "width": 2000, "height": 1333, "size": 184320}
     ```
     Opening `url` now shows **"Not found"**. That is expected: the image isn't on any IG yet.
@@ -140,7 +140,7 @@ Three important ideas:
     this user and is a cover (not an icon). Then it marks the image **ATTACHED** and the old cover
     **DELETING**. If any check fails, nothing in the request is saved.
 16. **Everyone who opens the IG gets the image link:**
-    `"cover_image": "https://media-dev.mulearn.org/v1/media/med_Q8vK2…"`.
+    `"cover_image": "https://media-dev.example.com/v1/media/med_Q8vK2…"`.
 17. **The browser loads the image from the worker.** The first time, the worker asks the backend
     "where is this image, and may I show it?" Only attached, public images are shown. After that,
     Cloudflare keeps a copy for a day, and browsers keep it for a year, so it loads fast without
@@ -186,7 +186,7 @@ Do this list once for **dev** and once for **production**:
 - [ ] **9. Turn on cleanup** after a day ([6.7](#67-turn-on-automatic-cleanup)).
 
 **What you need on your computer:** Node.js 22 (which includes npm), a terminal, and a login to
-the mulearn Cloudflare account. OpenSSL is optional: every command has a Node version too.
+your Cloudflare account. OpenSSL is optional: every command has a Node version too.
 
 **First time in this folder?** Install the tools once:
 
@@ -209,18 +209,18 @@ Without these, the deploy stops and tells you which one is missing.
 |---|---|---|---|
 | `GRANT_PUBLIC_KEYS` | The backend's **public key**. The worker uses it to check that an upload pass is real. Safe to share. | Generate it ([5, step 3](#5-how-to-make-the-keys)) | `[{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","kid":"media-dev-1"}]` |
 | `MEDIA_SERVICE_SECRET` | A **shared password** between the backend and the worker. It must be the **same** on both sides. **Secret.** | Generate it ([5, step 4](#5-how-to-make-the-keys)) | `Xq3v9LmZ0pT7rB2kW5yN8cH1dJ4fG6sA0eU3iO7qR2tY5wE8zX1cV4bN7mK0lP3o` |
-| `ALLOWED_ORIGINS` | The website addresses that are allowed to upload. Separate several with commas. | Write it | `https://dev.mulearn.org,http://localhost:3000` |
-| `PUBLIC_BASE_URL` | The start of every image link. | Write it: `https://` + your image address | `https://media-dev.mulearn.org` |
-| `BACKEND_URL` | The backend's address, so the worker can talk to it. | Write it | `https://api-dev.mulearn.org` |
-| `WORKER_DOMAIN` | The web address where the worker runs. | Choose it ([6.4](#64-choose-the-web-addresses)) | `media-worker-dev.mulearn.org` |
-| Cloudflare login | Lets Wrangler deploy to the mulearn account. Not a `.env` line. | Run `npx wrangler login` once | — |
+| `ALLOWED_ORIGINS` | The website addresses that are allowed to upload. Separate several with commas. | Write it | `https://dev.example.com,http://localhost:3000` |
+| `PUBLIC_BASE_URL` | The start of every image link. | Write it: `https://` + your image address | `https://media-dev.example.com` |
+| `BACKEND_URL` | The backend's address, so the worker can talk to it. | Write it | `https://api-dev.example.com` |
+| `WORKER_DOMAIN` | The web address where the worker runs. | Choose it ([6.4](#64-choose-the-web-addresses)) | `media-worker-dev.example.com` |
+| Cloudflare login | Lets Wrangler deploy to your account. Not a `.env` line. | Run `npx wrangler login` once | — |
 
 ### 4.2 Optional for a CLI deploy
 
 | Setting | What it is | When you need it | If you leave it out |
 |---|---|---|---|
 | `MEDIA_DOMAIN` | A second web address, used only for image links | You want separate upload and image addresses | Only `WORKER_DOMAIN` is used |
-| `R2_BUCKET` | The name of the storage bucket | The name is different from `wrangler.toml` | Dev uses `mulearn-media-dev`, production uses `mulearn-media-prod` |
+| `R2_BUCKET` | The name of the storage bucket | The name is different from `wrangler.toml` | The `bucket_name` in `wrangler.toml` is used (one for dev, one for production) |
 | `CLOUDFLARE_ACCOUNT_ID` | Which Cloudflare account to use | Your login can see more than one account | Wrangler uses your only account, or asks you |
 | `CLOUDFLARE_API_TOKEN` | A Cloudflare password for tools | You deploy without a browser, for example from a server | The `npx wrangler login` login is used |
 | `WEBP_QUALITY` | Image quality, from 1 to 100 | You want smaller or sharper images | It is already set to `85` in `wrangler.toml` |
@@ -238,8 +238,8 @@ These go in the **backend's** `.env`, not in this repository.
 |---|---|---|---|
 | `MEDIA_GRANT_PRIVATE_KEY` | The **private key** that signs upload passes. **Secret.** | Generate it ([5, step 2](#5-how-to-make-the-keys)) | `-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMG...EXAMPLE...\n-----END PRIVATE KEY-----\n` |
 | `MEDIA_GRANT_KEY_ID` | A short name for that key | Choose it. It must match the `kid` in `GRANT_PUBLIC_KEYS` | `media-dev-1` |
-| `MEDIA_WORKER_URL` | The worker's address | `https://` + `WORKER_DOMAIN` | `https://media-worker-dev.mulearn.org` |
-| `MEDIA_PUBLIC_BASE_URL` | The start of image links | **Exactly** the same as `PUBLIC_BASE_URL` | `https://media-dev.mulearn.org` |
+| `MEDIA_WORKER_URL` | The worker's address | `https://` + `WORKER_DOMAIN` | `https://media-worker-dev.example.com` |
+| `MEDIA_PUBLIC_BASE_URL` | The start of image links | **Exactly** the same as `PUBLIC_BASE_URL` | `https://media-dev.example.com` |
 | `MEDIA_SERVICE_SECRET` | The shared password | **Exactly** the same as the worker's `MEDIA_SERVICE_SECRET` | `Xq3v9LmZ0pT7rB2kW5yN8cH1dJ4fG6sA0eU3iO7qR2tY5wE8zX1cV4bN7mK0lP3o` |
 | `MEDIA_CLEANUP_DRY_RUN` | Optional. `True` = cleanup only logs and deletes nothing | `True` at first, `False` later ([6.7](#67-turn-on-automatic-cleanup)) | `True` |
 
@@ -360,12 +360,12 @@ First, write down your values. The examples below are used throughout this guide
 
 | What | Dev example | Production example |
 |---|---|---|
-| Bucket name | `mulearn-media-dev` | `mulearn-media-prod` |
-| Worker address (`WORKER_DOMAIN`) | `media-worker-dev.mulearn.org` | `media-worker.mulearn.org` |
-| Image address (`MEDIA_DOMAIN`, optional) | `media-dev.mulearn.org` | `media.mulearn.org` |
-| Backend address | `https://dev.mulearn.org` | `https://mulearn.org` |
-| Website address | `https://mulearn-dashboard.vercel.app/` | `https://app.mulearn.org` |
-| Key name | `media-dev-1` | `media-prod-1` |
+| Bucket name | `example-media-dev` | `example-media-prod` |
+| Worker address (`WORKER_DOMAIN`) | `media-worker-dev.example.com` | `media-worker.example.com` |
+| Image address (`MEDIA_DOMAIN`, optional) | `media-dev.example.com` | `media.example.com` |
+| Backend address | `https://api-dev.example.com` | `https://api.example.com` |
+| Website address | `https://dev.example.com` | `https://app.example.com` |
+| Key name | `example-dev-1` | `example-prod-1` |
 
 ### 6.1 Prepare Cloudflare
 
@@ -374,12 +374,12 @@ First, write down your values. The examples below are used throughout this guide
    - **It exists:** it is used as it is. Nothing is changed, and no data is touched.
    - **It doesn't exist:** a new, empty, **private** bucket with exactly that name is created.
 
-   The name comes from `R2_BUCKET` or, if that is empty, from `wrangler.toml`
-   (`mulearn-media-dev` for dev, `mulearn-media-prod` for production).
+   The name comes from `R2_BUCKET` or, if that is empty, from the `bucket_name` in `wrangler.toml`
+   (a separate one for dev and for production).
 
    > ⚠️ **Check the name carefully.** A typo in `R2_BUCKET` creates a **new, empty** bucket with
    > the wrong name, and the existing images then show "Not found". The deploy always prints the
-   > name it uses, for example `R2 bucket "mulearn-media-dev" exists.` If you see
+   > name it uses, for example `R2 bucket "example-media-dev" exists.` If you see
    > `Creating it...` when you expected the bucket to exist, stop and check the name.
 
    You can still create the bucket by hand instead: **R2** → **Create bucket**.
@@ -407,8 +407,8 @@ database. It creates two tables, `media_asset` and `media_attachment`. Running i
    ```env
    MEDIA_GRANT_PRIVATE_KEY=-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMG...EXAMPLE...\n-----END PRIVATE KEY-----\n
    MEDIA_GRANT_KEY_ID=media-dev-1
-   MEDIA_WORKER_URL=https://media-worker-dev.mulearn.org
-   MEDIA_PUBLIC_BASE_URL=https://media-dev.mulearn.org
+   MEDIA_WORKER_URL=https://media-worker-dev.example.com
+   MEDIA_PUBLIC_BASE_URL=https://media-dev.example.com
    MEDIA_SERVICE_SECRET=Xq3v9LmZ0pT7rB2kW5yN8cH1dJ4fG6sA0eU3iO7qR2tY5wE8zX1cV4bN7mK0lP3o
    MEDIA_CLEANUP_DRY_RUN=True
    ```
@@ -424,8 +424,8 @@ database. It creates two tables, `media_asset` and `media_attachment`. Running i
 
 The worker needs its own web address (`WORKER_DOMAIN`).
 
-- **Use a subdomain** of a domain that is already in the mulearn Cloudflare account. For example,
-  `media-worker-dev.mulearn.org` if `mulearn.org` is in Cloudflare.
+- **Use a subdomain** of a domain that is already in your Cloudflare account. For example,
+  `media-worker-dev.example.com` if `example.com` is in Cloudflare.
 - **You don't need to set up DNS yourself.** When you deploy, Cloudflare creates the address and
   its HTTPS certificate for you.
 - **The address must be unused.** In Cloudflare, go to the domain → **DNS → Records**, and make
@@ -436,8 +436,8 @@ The worker needs its own web address (`WORKER_DOMAIN`).
 
 | Choice | `WORKER_DOMAIN` | `MEDIA_DOMAIN` | `PUBLIC_BASE_URL` |
 |---|---|---|---|
-| **One address** (simplest) | `media-dev.mulearn.org` | leave it out | `https://media-dev.mulearn.org` |
-| Two addresses | `media-worker-dev.mulearn.org` | `media-dev.mulearn.org` | `https://media-dev.mulearn.org` |
+| **One address** (simplest) | `media-dev.example.com` | leave it out | `https://media-dev.example.com` |
+| Two addresses | `media-worker-dev.example.com` | `media-dev.example.com` | `https://media-dev.example.com` |
 
 ### 6.5 Fill in the worker's `.env`
 
@@ -448,14 +448,14 @@ committed, because git ignores it.
 # ---- Required ----
 GRANT_PUBLIC_KEYS='[{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","kid":"media-dev-1"}]'
 MEDIA_SERVICE_SECRET='Xq3v9LmZ0pT7rB2kW5yN8cH1dJ4fG6sA0eU3iO7qR2tY5wE8zX1cV4bN7mK0lP3o'
-ALLOWED_ORIGINS=https://dev.mulearn.org,http://localhost:3000
-PUBLIC_BASE_URL=https://media-dev.mulearn.org
-BACKEND_URL=https://api-dev.mulearn.org
-WORKER_DOMAIN=media-worker-dev.mulearn.org
+ALLOWED_ORIGINS=https://dev.example.com,http://localhost:3000
+PUBLIC_BASE_URL=https://media-dev.example.com
+BACKEND_URL=https://api-dev.example.com
+WORKER_DOMAIN=media-worker-dev.example.com
 
 # ---- Optional ----
-MEDIA_DOMAIN=media-dev.mulearn.org
-R2_BUCKET=mulearn-media-dev
+MEDIA_DOMAIN=media-dev.example.com
+R2_BUCKET=example-media-dev
 ```
 
 Tips:
@@ -524,13 +524,13 @@ automatically after a push.
    | **Secret** | `MEDIA_SERVICE_SECRET` | from [5, step 4](#5-how-to-make-the-keys) |
    | **Secret** | `CLOUDFLARE_API_TOKEN` | from step 1 above |
    | **Secret** | `CLOUDFLARE_ACCOUNT_ID` | from step 2 above |
-   | Secret or variable | `R2_BUCKET` | `mulearn-media-dev` |
+   | Secret or variable | `R2_BUCKET` | `example-media-dev` |
    | Variable | `GRANT_PUBLIC_KEYS` | from [5, step 3](#5-how-to-make-the-keys) |
-   | Variable | `ALLOWED_ORIGINS` | `https://dev.mulearn.org,http://localhost:3000` |
-   | Variable | `PUBLIC_BASE_URL` | `https://media-dev.mulearn.org` |
-   | Variable | `BACKEND_URL` | `https://dev.mulearn.org` |
-   | Variable | `WORKER_DOMAIN` | `media-worker-dev.mulearn.org` |
-   | Variable | `MEDIA_DOMAIN` | `media-dev.mulearn.org` (optional) |
+   | Variable | `ALLOWED_ORIGINS` | `https://dev.example.com,http://localhost:3000` |
+   | Variable | `PUBLIC_BASE_URL` | `https://media-dev.example.com` |
+   | Variable | `BACKEND_URL` | `https://api-dev.example.com` |
+   | Variable | `WORKER_DOMAIN` | `media-worker-dev.example.com` |
+   | Variable | `MEDIA_DOMAIN` | `media-dev.example.com` (optional) |
 
    Do the same in a `production` environment, with the production values.
 
@@ -561,7 +561,7 @@ npx wrangler login     # opens your browser; click "Allow"
 npx wrangler whoami    # shows which account you are logged in to
 ```
 
-If `whoami` shows more than one account, choose the mulearn one before you deploy:
+If `whoami` shows more than one account, choose the right one before you deploy:
 
 ```bash
 export CLOUDFLARE_ACCOUNT_ID=<account id>       # Git Bash, macOS, Linux
@@ -590,7 +590,7 @@ npm run deploy                # deploys the dev worker
 Behind the scenes, `npm run deploy`:
 
 1. reads your `.env` and stops if a required setting is missing;
-2. **checks the R2 bucket** (`R2_BUCKET`, or `mulearn-media-dev` from `wrangler.toml`):
+2. **checks the R2 bucket** (`R2_BUCKET`, or the dev `bucket_name` in `wrangler.toml`):
    - if a bucket with that name **exists**, it is used as it is;
    - if it **doesn't exist**, it is **created** (private);
    - if the check fails for any other reason, for example you're not logged in or it's the wrong
@@ -602,15 +602,15 @@ Behind the scenes, `npm run deploy`:
 What you see when the bucket already exists:
 
 ```
-R2 bucket "mulearn-media-dev" exists.
-R2 bucket for this deploy: mulearn-media-dev
+R2 bucket "example-media-dev" exists.
+R2 bucket for this deploy: example-media-dev
 ```
 
 And when it was missing:
 
 ```
-R2 bucket "mulearn-media-dev" does not exist. Creating it...
-Created R2 bucket "mulearn-media-dev" (private: no public URL, no custom domain).
+R2 bucket "example-media-dev" does not exist. Creating it...
+Created R2 bucket "example-media-dev" (private: no public URL, no custom domain).
 ```
 
 ### 7.4 Deploy production
@@ -625,9 +625,9 @@ committed.
 {
   "MEDIA_SERVICE_SECRET": "<production secret>",
   "GRANT_PUBLIC_KEYS": "[{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"…\",\"y\":\"…\",\"kid\":\"media-prod-1\"}]",
-  "ALLOWED_ORIGINS": "https://app.mulearn.org",
-  "PUBLIC_BASE_URL": "https://media.mulearn.org",
-  "BACKEND_URL": "https://api.mulearn.org"
+  "ALLOWED_ORIGINS": "https://app.example.com",
+  "PUBLIC_BASE_URL": "https://media.example.com",
+  "BACKEND_URL": "https://api.example.com"
 }
 ```
 
@@ -642,8 +642,8 @@ node -e "console.log(JSON.stringify(process.argv[1]))" '<paste the output of sec
 that name exists**. An existing bucket is left as it is.
 
 ```bash
-node scripts/ensure-bucket.mjs production                       # uses the name in wrangler.toml (mulearn-media-prod)
-node scripts/ensure-bucket.mjs production mulearn-media-prod    # or name it yourself
+node scripts/ensure-bucket.mjs production                       # uses the production bucket_name in wrangler.toml
+node scripts/ensure-bucket.mjs production example-media-prod    # or name it yourself
 node scripts/ensure-bucket.mjs production --dry-run             # only check; create nothing
 ```
 
@@ -651,7 +651,7 @@ node scripts/ensure-bucket.mjs production --dry-run             # only check; cr
 name under `[env.production]`. Use the same name as in the step above.
 
 ```bash
-node scripts/deploy-config.mjs production mulearn-media-prod
+node scripts/deploy-config.mjs production example-media-prod
 ```
 
 This creates a temporary file, `wrangler.deploy.toml`.
@@ -659,7 +659,7 @@ This creates a temporary file, `wrangler.deploy.toml`.
 **3. Deploy:**
 
 ```bash
-npx wrangler deploy --config wrangler.deploy.toml --env production --domain media-worker.mulearn.org --domain media.mulearn.org --secrets-file secrets.json
+npx wrangler deploy --config wrangler.deploy.toml --env production --domain media-worker.example.com --domain media.example.com --secrets-file secrets.json
 ```
 
 - If you skipped "Set the production bucket name", remove `--config wrangler.deploy.toml`.
@@ -698,7 +698,7 @@ On Windows, type `curl.exe` instead of `curl`, and put each command on one line.
 
 ```bash
 # a) Ask for an upload pass. size_bytes = the size of photo.jpg in bytes.
-curl -X POST https://api-dev.mulearn.org/api/v1/media/uploads/ \
+curl -X POST https://api-dev.example.com/api/v1/media/uploads/ \
   -H "Authorization: Bearer <login token>" -H "Content-Type: application/json" \
   -d '{"purpose":"ig_cover","target_id":"<IG id>","content_type":"image/jpeg","size_bytes":245760}'
 # → copy "upload_url" and "upload_token" from the answer
@@ -709,7 +709,7 @@ curl -X PUT "<upload_url>" -H "Authorization: Bearer <upload_token>" \
 # → copy "media_id" and "url". Opening url now shows "Not found"; that is expected.
 
 # c) Put the image on the IG
-curl -X PATCH https://api-dev.mulearn.org/api/v1/dashboard/ig/get/<IG id>/ \
+curl -X PATCH https://api-dev.example.com/api/v1/dashboard/ig/get/<IG id>/ \
   -H "Authorization: Bearer <login token>" -H "Content-Type: application/json" \
   -d '{"cover_media_id":"<media_id>"}'
 ```
