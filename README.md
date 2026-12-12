@@ -399,14 +399,7 @@ First, write down your values. The examples below are used throughout this guide
 ✅ **Check (after the first deploy):** the bucket exists, r2.dev is off and the bucket has no
 custom domain.
 
-### 6.2 Set up the database
-
-This is for the **backend** database. Run `db-scripts/alter/alter-1.96.sql` on the correct
-database. It creates two tables, `media_asset` and `media_attachment`. Running it twice is safe.
-
-✅ **Check:** `SHOW TABLES LIKE 'media%';` shows both tables.
-
-### 6.3 Set up the backend
+### 6.2 Set up the backend
 
 1. Add these lines to the **backend's** `.env`, with your own values from section 5:
 
@@ -426,7 +419,7 @@ database. It creates two tables, `media_asset` and `media_attachment`. Running i
 
 ✅ **Check:** the backend starts with no error about a missing `MEDIA_...` setting.
 
-### 6.4 Choose the web addresses
+### 6.3 Choose the web addresses
 
 The worker needs its own web address (`WORKER_DOMAIN`).
 
@@ -445,7 +438,7 @@ The worker needs its own web address (`WORKER_DOMAIN`).
 | **One address** (simplest) | `media-dev.example.com` | leave it out | `https://media-dev.example.com` |
 | Two addresses | `media-worker-dev.example.com` | `media-dev.example.com` | `https://media-dev.example.com` |
 
-### 6.5 Fill in the worker's `.env`
+### 6.4 Fill in the worker's `.env`
 
 In this folder, copy `.env.example` to a new file called `.env` and fill it in. `.env` is never
 committed, because git ignores it.
@@ -472,7 +465,7 @@ Tips:
 - To run the worker on your own computer (`npm run dev`), set
   `PUBLIC_BASE_URL=http://localhost:8787` so image links point at your computer.
 
-### 6.6 Connect the website (frontend)
+### 6.5 Connect the website (frontend)
 
 The website needs **no new setting**: the upload address comes from the backend with each pass.
 Just make sure the website's address is in `ALLOWED_ORIGINS`.
@@ -503,7 +496,7 @@ Remove any use of the old endpoints `.../ig/<id>/cover-image/` and `.../icon-ima
 fields `cover_image_key` and `icon_image_key`. The full frontend contract is in
 `R2_WORKER_CONTRACT.md`.
 
-### 6.7 Turn on automatic cleanup
+### 6.6 Turn on automatic cleanup
 
 Cleanup runs every 30 minutes. At first it only **writes to the log** and deletes nothing.
 
@@ -512,7 +505,7 @@ Cleanup runs every 30 minutes. At first it only **writes to the log** and delete
 2. If the numbers look sensible, set `MEDIA_CLEANUP_DRY_RUN=False` in the backend `.env` and
    restart Celery.
 
-### 6.8 (Optional) GitHub CI/CD
+### 6.7 (Optional) GitHub CI/CD
 
 **Skip this if you deploy with the CLI.** It is only needed if you want GitHub to deploy
 automatically after a push.
