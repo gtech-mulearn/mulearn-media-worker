@@ -30,8 +30,8 @@ try {
 
 const missing = [...SECRETS, "WORKER_DOMAIN"].filter((k) => !env[k]);
 if (missing.length) fail(`Missing in .env: ${missing.join(", ")}`);
-if (!HOSTNAME.test(env.WORKER_DOMAIN)) fail("WORKER_DOMAIN must be a plain hostname, e.g. media-worker.example.com");
-// Optional second domain for image links (e.g. media.example.com).
+if (!HOSTNAME.test(env.WORKER_DOMAIN)) fail("WORKER_DOMAIN must be a plain hostname, e.g. media-worker.example.org");
+// Optional second domain for image links (e.g. media.example.org).
 if (env.MEDIA_DOMAIN && !HOSTNAME.test(env.MEDIA_DOMAIN)) fail("MEDIA_DOMAIN must be a plain hostname");
 const domains = ["--domain", env.WORKER_DOMAIN, ...(env.MEDIA_DOMAIN ? ["--domain", env.MEDIA_DOMAIN] : [])];
 const extraArgs = process.argv.slice(2);

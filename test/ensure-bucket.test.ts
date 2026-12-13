@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveBucket, resolveWorkerName } from "../scripts/deploy-config.mjs";
-import { BucketError, ensureBucket, type WranglerResult } from "../scripts/ensure-bucket.mjs";
+import { blockedUntil, BucketError, ensureBucket, type WranglerResult } from "../scripts/ensure-bucket.mjs";
 
 // Real wrangler 4.160 output (shortened), as seen on the command line.
 const NOT_FOUND =
@@ -12,6 +12,10 @@ const ALREADY_OWNED =
 const NOT_LOGGED_IN =
   "X [ERROR] In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN environment variable for wrangler to work.\n";
 const TWO_ACCOUNTS = "X [ERROR] More than one account available but unable to select one in non-interactive mode.\n";
+// Real wrangler 4.160 output after deleting a bucket and creating it again at once.
+const BLOCKED = (until: string) =>
+  "Creating bucket 'mulearn-media-dev'...\nX [ERROR] A request to the Cloudflare API (/accounts/abc/r2/buckets) failed.\n" +
+  `Bucket was deleted at 2026-12-12T12:15:35.424Z; same-name recreation is blocked until ${until} [code: 10073]\n`;
 const AUTH_ERROR = "X [ERROR] A request to the Cloudflare API failed.\n  Authentication error [code: 10000]\n";
 
 /** A fake wrangler: answers each call from `answers` in order and records the calls. */
@@ -96,6 +100,62 @@ describe("ensureBucket", () => {
     const w = fakeWrangler(failed("X [ERROR] Account not found [code: 7003]"));
     expect(() => ensureBucket("mulearn-media-dev", { run: w.run, log: quiet })).toThrow(BucketError);
     expect(w.calls).toHaveLength(1);
+  });
+
+  describe("a name held after a recent delete (code 10073)", () => {
+    const T0 = Date.parse("2026-12-12T12:15:40.000Z");
+
+    it("reads the time the name is free again", () => {
+      expect(blockedUntil(BLOCKED("2026-12-12T12:16:35.424Z"))?.toISOString()).toBe("2026-12-12T12:16:35.424Z");
+      expect(blockedUntil("no time here")).toBeNull();
+    });
+
+    it("waits out a short hold once, then creates the bucket", () => {
+      const w = fakeWrangler(failed(NOT_FOUND), failed(BLOCKED("2026-12-12T12:16:35.424Z")), ok());
+      const waits: number[] = [];
+      const result = ensureBucket("mulearn-media-dev", { run: w.run, log: quiet, now: () => T0, sleep: (ms) => waits.push(ms) });
+      expect(result).toBe("created");
+      expect(waits).toHaveLength(1);
+      expect(waits[0]).toBeGreaterThanOrEqual(55_424); // until the hold ends (+2 s margin)
+      expect(waits[0]).toBeLessThanOrEqual(57_424);
+      expect(w.calls.filter((c) => c[2] === "create")).toHaveLength(2);
+    });
+
+    it("retries at once when the hold has already ended", () => {
+      const w = fakeWrangler(failed(NOT_FOUND), failed(BLOCKED("2026-12-12T12:15:00.000Z")), ok());
+      const waits: number[] = [];
+      expect(ensureBucket("mulearn-media-dev", { run: w.run, log: quiet, now: () => T0, sleep: (ms) => waits.push(ms) })).toBe("created");
+      expect(waits).toEqual([]);
+    });
+
+    it("does not wait for a long hold; says when to try again", () => {
+      const w = fakeWrangler(failed(NOT_FOUND), failed(BLOCKED("2026-12-12T13:00:00.000Z")));
+      const waits: number[] = [];
+      expect(() => ensureBucket("mulearn-media-dev", { run: w.run, log: quiet, now: () => T0, sleep: (ms) => waits.push(ms) }))
+        .toThrow(/deleted recently.*until 2026-12-12T13:00:00.000Z.*Run the deploy again/s);
+      expect(waits).toEqual([]);
+      expect(w.calls.filter((c) => c[2] === "create")).toHaveLength(1);
+    });
+
+    it("does not wait when the time cannot be read", () => {
+      const w = fakeWrangler(failed(NOT_FOUND), failed("X [ERROR] blocked [code: 10073]"));
+      const waits: number[] = [];
+      expect(() => ensureBucket("mulearn-media-dev", { run: w.run, log: quiet, now: () => T0, sleep: (ms) => waits.push(ms) }))
+        .toThrow(/deleted recently.*for a short time/s);
+      expect(waits).toEqual([]);
+    });
+
+    it("retries only once: a second failure is reported", () => {
+      const w = fakeWrangler(failed(NOT_FOUND), failed(BLOCKED("2026-12-12T12:15:41.000Z")), failed(BLOCKED("2026-12-12T12:15:50.000Z")));
+      expect(() => ensureBucket("mulearn-media-dev", { run: w.run, log: quiet, now: () => T0, sleep: () => {} }))
+        .toThrow(/Could not create R2 bucket "mulearn-media-dev"[\s\S]*10073/);
+      expect(w.calls.filter((c) => c[2] === "create")).toHaveLength(2);
+    });
+
+    it("accepts a bucket someone else made during the wait", () => {
+      const w = fakeWrangler(failed(NOT_FOUND), failed(BLOCKED("2026-12-12T12:15:41.000Z")), failed(ALREADY_OWNED));
+      expect(ensureBucket("mulearn-media-dev", { run: w.run, log: quiet, now: () => T0, sleep: () => {} })).toBe("exists");
+    });
   });
 
   it("refuses an example bucket name before calling wrangler", () => {

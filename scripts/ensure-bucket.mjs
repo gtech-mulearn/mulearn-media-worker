@@ -24,6 +24,13 @@ import { runWrangler } from "./wrangler.mjs";
 export const BUCKET_NOT_FOUND = 10006;
 /** Cloudflare API: "The bucket you tried to create already exists, and you own it." */
 export const BUCKET_ALREADY_OWNED = 10004;
+/**
+ * Cloudflare API: "Bucket was deleted at <time>; same-name recreation is blocked
+ * until <time>." A deleted bucket's name is held for a short time (about a minute).
+ */
+export const BUCKET_RECREATION_BLOCKED = 10073;
+/** Longest wait for a blocked name before giving up (the block is normally ~1 minute). */
+export const MAX_RECREATE_WAIT_MS = 2 * 60 * 1000;
 
 export class BucketError extends Error {}
 
@@ -31,6 +38,19 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 
 function hasCode(output, code) {
   return (output ?? "").replace(ANSI, "").includes(`[code: ${code}]`);
+}
+
+/** "blocked until <ISO time>" from a 10073 error, as a Date; null if not found. */
+export function blockedUntil(output) {
+  const m = (output ?? "").replace(ANSI, "").match(/blocked until (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/);
+  if (!m) return null;
+  const d = new Date(m[1]);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Synchronous sleep (the deploy scripts are synchronous). */
+function sleepSync(ms) {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /** The useful part of wrangler's output for an error message. */
@@ -47,7 +67,16 @@ function summary(output) {
  * Returns "exists", "created", or (dry run only) "missing".
  * Throws BucketError if the bucket cannot be checked or created.
  */
-export function ensureBucket(name, { dryRun = false, run = (args) => runWrangler(args, { capture: true }), log = console.error } = {}) {
+export function ensureBucket(
+  name,
+  {
+    dryRun = false,
+    run = (args) => runWrangler(args, { capture: true }),
+    log = console.error,
+    sleep = sleepSync,
+    now = () => Date.now(),
+  } = {},
+) {
   if (typeof name !== "string" || !BUCKET_NAME.test(name)) {
     throw new BucketError(`"${name}" is not a valid R2 bucket name (3-63 lowercase letters, numbers and hyphens)`);
   }
@@ -73,7 +102,27 @@ export function ensureBucket(name, { dryRun = false, run = (args) => runWrangler
   }
 
   log(`R2 bucket "${name}" does not exist. Creating it...`);
-  const created = run(["r2", "bucket", "create", name]);
+  let created = run(["r2", "bucket", "create", name]);
+
+  // The name was freed by a delete moments ago and is still held: wait out a
+  // short hold once, then try again. A long or unreadable hold is reported.
+  if (created.status !== 0 && hasCode(created.output, BUCKET_RECREATION_BLOCKED)) {
+    const until = blockedUntil(created.output);
+    const waitMs = until ? until.getTime() - now() + 2000 : NaN;
+    if (!(waitMs <= MAX_RECREATE_WAIT_MS)) {
+      throw new BucketError(
+        `R2 bucket "${name}" was deleted recently and Cloudflare blocks re-creating the name ` +
+          `${until ? `until ${until.toISOString()}` : "for a short time"}. Run the deploy again after that.\n` +
+          summary(created.output),
+      );
+    }
+    if (waitMs > 0) {
+      log(`R2 bucket "${name}" was deleted recently; the name is free at ${until.toISOString()}. Waiting ${Math.ceil(waitMs / 1000)} s...`);
+      sleep(waitMs);
+    }
+    created = run(["r2", "bucket", "create", name]);
+  }
+
   if (created.status === 0) {
     log(`Created R2 bucket "${name}" (private: no public URL, no custom domain).`);
     return "created";
