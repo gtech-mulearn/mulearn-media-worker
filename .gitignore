@@ -5,4 +5,10 @@ node_modules/
 !.env.example
 .dev.vars*
 secrets.json
+wrangler.deploy.toml
+# Private keys (e.g. the grant key from docs/SETUP.md step 2) must never be committed
+*.pem
 dist/
+
+# Local setup guide, not committed
+docs/SETUP.md

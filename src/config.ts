@@ -1,29 +1,38 @@
 // All runtime settings come from the environment. Shared, non-secret values are
-// [vars] in wrangler.toml; per-environment values (JWT_SECRET, ALLOWED_ORIGINS,
-// PUBLIC_BASE_URL) come from .env locally and from the deploy environment.
-// Nothing here has a built-in default: a missing or invalid value is a
-// configuration error.
-
-export interface ModuleRule {
-  folder: string;
-  maxBytes: number;
-  maxDimension: number;
-}
+// [vars] in wrangler.toml; per-environment values come from .env locally and from
+// GitHub environment secrets/variables in CI (see .github/workflows/deploy.yml).
+// Required URLs and credentials have no built-in defaults. Cache tuning has
+// safe defaults matching wrangler.toml so existing local environments keep working.
+//
+// What may be uploaded, where it is stored and how big it may be is NOT
+// configured here: the backend decides that and puts it in each signed upload
+// grant (see src/grant.ts and the backend's utils/media_purposes.py).
 
 export interface Config {
-  jwtSecret: string;
+  /** Backend public keys that sign upload grants, by "kid" (JWK, EC P-256). */
+  grantKeys: Map<string, JsonWebKey>;
   allowedOrigins: string[];
+  /** Base URL of image links, e.g. https://media.example.org -> <base>/v1/media/<id>. */
   publicBaseUrl: string;
+  /** Backend base URL (no trailing slash), for the upload-complete and resolve calls. */
+  backendUrl: string;
+  /** Shared secret for backend <-> worker calls (X-Media-Service-Key header). */
+  serviceSecret: string;
   webpQuality: number;
-  cacheControl: string;
-  modules: Record<string, ModuleRule>;
-  /** Largest maxBytes of any module; used to reject huge bodies before reading them. */
-  maxFileBytes: number;
+  /** Browser max-age for immutable public media responses. */
+  browserCacheSeconds: number;
+  /** Worker edge-cache max-age for successfully resolved media. */
+  edgeCacheSeconds: number;
+  /** Worker edge-cache max-age for media IDs not found by the backend. */
+  notFoundCacheSeconds: number;
 }
 
 export type RawEnv = Record<string, unknown>;
 
 export class ConfigError extends Error {}
+
+/** Shortest MEDIA_SERVICE_SECRET accepted; use a long random value (openssl rand -base64 48). */
+export const MIN_SERVICE_SECRET_LENGTH = 32;
 
 function str(env: RawEnv, name: string): string {
   const v = env[name];
@@ -41,35 +50,61 @@ function int(env: RawEnv, name: string, min: number, max: number): number {
   return n;
 }
 
-function parseModules(env: RawEnv): Record<string, ModuleRule> {
-  // Accept a JSON string (same format as the backend's MEDIA_MODULES) or an
-  // already-parsed object (if written as a TOML table in wrangler.toml).
-  const v = env.MEDIA_MODULES;
-  let data: unknown = v;
-  if (typeof v !== "object" || v === null) {
-    try {
-      data = JSON.parse(str(env, "MEDIA_MODULES"));
-    } catch (e) {
-      if (e instanceof ConfigError) throw e;
-      throw new ConfigError("MEDIA_MODULES is not valid JSON");
-    }
+function intOrDefault(env: RawEnv, name: string, fallback: number, min: number, max: number): number {
+  return env[name] === undefined ? fallback : int(env, name, min, max);
+}
+
+function url(env: RawEnv, name: string): string {
+  const v = str(env, name).replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(v);
+  } catch {
+    throw new ConfigError(`${name} is not a valid URL`);
   }
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    throw new ConfigError("MEDIA_MODULES must be a JSON object");
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new ConfigError(`${name} must start with https:// or http://`);
   }
-  const out: Record<string, ModuleRule> = {};
-  for (const [name, r] of Object.entries(data as Record<string, any>)) {
-    const folder = typeof r?.folder === "string" ? r.folder.replace(/^\/+|\/+$/g, "") : "";
+  return v;
+}
+
+/**
+ * GRANT_PUBLIC_KEYS: a JSON list of public JWKs, or {"keys": [...]}. Several keys
+ * may be listed while a key is being rotated; each grant names its key by "kid".
+ */
+function grantKeys(env: RawEnv): Map<string, JsonWebKey> {
+  let data: unknown;
+  try {
+    data = JSON.parse(str(env, "GRANT_PUBLIC_KEYS"));
+  } catch (e) {
+    if (e instanceof ConfigError) throw e;
+    throw new ConfigError("GRANT_PUBLIC_KEYS is not valid JSON");
+  }
+  const list = Array.isArray(data) ? data : (data as { keys?: unknown } | null)?.keys;
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new ConfigError("GRANT_PUBLIC_KEYS must be a non-empty list of keys");
+  }
+  const keys = new Map<string, JsonWebKey>();
+  for (const k of list as Record<string, unknown>[]) {
     const ok =
-      /^[a-z0-9_]+$/.test(name) &&
-      /^[a-z0-9_-]+(\/[a-z0-9_-]+)*$/.test(folder) &&
-      Number.isInteger(r?.maxBytes) && r.maxBytes > 0 &&
-      Number.isInteger(r?.maxDimension) && r.maxDimension > 0;
-    if (!ok) throw new ConfigError(`MEDIA_MODULES entry "${name}" is invalid`);
-    out[name] = { folder, maxBytes: r.maxBytes, maxDimension: r.maxDimension };
+      k && typeof k === "object" &&
+      typeof k.kid === "string" && k.kid !== "" &&
+      k.kty === "EC" && k.crv === "P-256" &&
+      typeof k.x === "string" && typeof k.y === "string" &&
+      k.d === undefined; // a private key must never be configured here
+    if (!ok) throw new ConfigError("GRANT_PUBLIC_KEYS has an entry that is not an EC P-256 public key with a kid");
+    if (keys.has(k.kid as string)) throw new ConfigError(`GRANT_PUBLIC_KEYS lists kid "${k.kid}" twice`);
+    keys.set(k.kid as string, { kty: "EC", crv: "P-256", x: k.x as string, y: k.y as string });
   }
-  if (Object.keys(out).length === 0) throw new ConfigError("MEDIA_MODULES is empty");
-  return out;
+  return keys;
+}
+
+function serviceSecret(env: RawEnv): string {
+  const v = str(env, "MEDIA_SERVICE_SECRET");
+  if (v.length < MIN_SERVICE_SECRET_LENGTH) {
+    throw new ConfigError(`MEDIA_SERVICE_SECRET must be at least ${MIN_SERVICE_SECRET_LENGTH} characters`);
+  }
+  return v;
 }
 
 /** ALLOWED_ORIGINS on its own, so CORS still works when another setting is broken. */
@@ -78,15 +113,16 @@ export function parseOrigins(env: RawEnv): string[] {
 }
 
 export function loadConfig(env: RawEnv): Config {
-  const modules = parseModules(env);
   return {
-    jwtSecret: str(env, "JWT_SECRET"),
+    grantKeys: grantKeys(env),
     allowedOrigins: parseOrigins(env),
-    publicBaseUrl: str(env, "PUBLIC_BASE_URL").replace(/\/+$/, ""),
+    publicBaseUrl: url(env, "PUBLIC_BASE_URL"),
+    backendUrl: url(env, "BACKEND_URL"),
+    serviceSecret: serviceSecret(env),
     webpQuality: int(env, "WEBP_QUALITY", 1, 100),
-    cacheControl: str(env, "CACHE_CONTROL"),
-    modules,
-    maxFileBytes: Math.max(...Object.values(modules).map((m) => m.maxBytes)),
+    browserCacheSeconds: intOrDefault(env, "MEDIA_BROWSER_CACHE_SECONDS", 31_536_000, 0, 31_536_000),
+    edgeCacheSeconds: intOrDefault(env, "MEDIA_EDGE_CACHE_SECONDS", 86_400, 0, 31_536_000),
+    notFoundCacheSeconds: intOrDefault(env, "MEDIA_NOT_FOUND_CACHE_SECONDS", 30, 0, 3600),
   };
 }
 

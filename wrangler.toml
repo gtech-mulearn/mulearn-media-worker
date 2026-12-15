@@ -1,46 +1,80 @@
 # Cloudflare wiring plus shared, non-secret settings.
-# Per-environment values (JWT_SECRET, ALLOWED_ORIGINS, PUBLIC_BASE_URL, WORKER_DOMAIN) are NOT here:
+# Per-environment values (GRANT_PUBLIC_KEYS, MEDIA_SERVICE_SECRET, ALLOWED_ORIGINS,
+# PUBLIC_BASE_URL, BACKEND_URL, WORKER_DOMAIN, MEDIA_DOMAIN) are NOT here:
 #   - locally they come from .env
 #   - in CI they come from GitHub environment secrets/variables (see .github/workflows/deploy.yml)
 #
+# What may be uploaded (folders, size and dimension limits) is not configured
+# here either: the backend puts it in each signed upload grant.
+#
 # Top level = dev (branch dev-server). [env.production] = production (branch production).
 # Wrangler does not copy vars or bindings into [env.*], so production repeats them.
+#
+# The worker names and bucket names below are EXAMPLES (they start with "example-").
+# The real ones come from WORKER_NAME and R2_BUCKET (.env, GitHub, or the deploy
+# command). A deploy refuses to use an "example-" name, so it can never create a
+# worker or bucket with one. See README section 4.
 
-name = "mulearn-media-worker"
+name = "example-media-worker"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 
 # ---------------- dev ----------------
-# The worker's custom domain is not set here: it is passed at deploy time with
-# --domain, from WORKER_DOMAIN (.env locally, GitHub variable in CI).
+# The worker's custom domain(s) are not set here: they are passed at deploy time
+# with --domain, from WORKER_DOMAIN and MEDIA_DOMAIN.
 
+# Private bucket: no public access, no r2.dev URL, no custom domain on the bucket.
+# Only this binding can read or write it.
 [[r2_buckets]]
 binding = "BUCKET"
-bucket_name = "mulearn-media"
+bucket_name = "example-media-dev"
 
 [images]
 binding = "IMAGES"
 
 [vars]
 WEBP_QUALITY = 85
-CACHE_CONTROL = "public, max-age=31536000, immutable"
-# module -> R2 folder, max input size (bytes), max width/height (px).
-# Keep the folders in sync with MEDIA_MODULES in the backend .env.
-MEDIA_MODULES = '{"ig_cover":{"folder":"interest_group/cover","maxBytes":5242880,"maxDimension":2000},"ig_icon":{"folder":"interest_group/icon","maxBytes":5242880,"maxDimension":512}}'
+# Public image cache policy: immutable IDs, shorter edge freshness, brief 404 cache.
+MEDIA_BROWSER_CACHE_SECONDS = 31536000
+MEDIA_EDGE_CACHE_SECONDS = 86400
+MEDIA_NOT_FOUND_CACHE_SECONDS = 30
+
+# Worker logs in the Cloudflare dashboard (Workers & Pages -> worker -> Logs).
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
 
 # ---------------- production ----------------
 [env.production]
-name = "mulearn-media-worker-prod"
+name = "example-media-worker-prod"
 
 [[env.production.r2_buckets]]
 binding = "BUCKET"
-# TODO(production): create this bucket (or replace the name) before the first production deploy.
-bucket_name = "mulearn-media-prod"
+bucket_name = "example-media-prod"
 
 [env.production.images]
 binding = "IMAGES"
 
 [env.production.vars]
 WEBP_QUALITY = 85
-CACHE_CONTROL = "public, max-age=31536000, immutable"
-MEDIA_MODULES = '{"ig_cover":{"folder":"interest_group/cover","maxBytes":5242880,"maxDimension":2000},"ig_icon":{"folder":"interest_group/icon","maxBytes":5242880,"maxDimension":512}}'
+MEDIA_BROWSER_CACHE_SECONDS = 31536000
+MEDIA_EDGE_CACHE_SECONDS = 86400
+MEDIA_NOT_FOUND_CACHE_SECONDS = 30
+
+[env.production.observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[env.production.observability.traces]
+enabled = false
+head_sampling_rate = 1
+persist = true
