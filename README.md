@@ -225,6 +225,9 @@ Without these, the deploy stops and tells you which one is missing.
 | `CLOUDFLARE_ACCOUNT_ID` | Which Cloudflare account to use | Your login can see more than one account | Wrangler uses your only account, or asks you |
 | `CLOUDFLARE_API_TOKEN` | A Cloudflare password for tools | You deploy without a browser, for example from a server | The `npx wrangler login` login is used |
 | `WEBP_QUALITY` | Image quality, from 1 to 100 | You want smaller or sharper images | It is already set to `85` in `wrangler.toml` |
+| `MEDIA_BROWSER_CACHE_SECONDS` | How long browsers cache public media IDs | You need to change browser freshness | Set to `31536000` (one year) in `wrangler.toml` |
+| `MEDIA_EDGE_CACHE_SECONDS` | How long the worker edge cache keeps a successful image | You need to change edge freshness | Set to `86400` (one day) in `wrangler.toml` |
+| `MEDIA_NOT_FOUND_CACHE_SECONDS` | How long the worker remembers a missing image ID | You need to change 404 freshness | Set to `30` seconds in `wrangler.toml` |
 
 > **Why are `WORKER_NAME` and `R2_BUCKET` required?** `wrangler.toml` only holds **example**
 > names (`example-media-worker`, `example-media-dev` and so on). A deploy never uses a name that

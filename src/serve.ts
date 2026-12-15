@@ -51,11 +51,17 @@ export function notFoundCacheKey(origin: string, mediaId: string): Request {
   return new Request(`${origin}/__not-found/v1/media/${mediaId}`, { method: "GET" });
 }
 
-function rememberNotFound(cache: Cache | undefined, origin: string, mediaId: string, ctx?: ExecutionContext): Promise<void> {
+function rememberNotFound(
+  cache: Cache | undefined,
+  origin: string,
+  mediaId: string,
+  maxAge: number,
+  ctx?: ExecutionContext,
+): Promise<void> {
   if (!cache) return Promise.resolve();
   const marker = new Response("Not found", {
     status: 404,
-    headers: { "Content-Type": "text/plain", "Cache-Control": `public, max-age=${NOT_FOUND_CACHE_SECONDS}` },
+    headers: { "Content-Type": "text/plain", "Cache-Control": `public, max-age=${maxAge}` },
   });
   const put = cache.put(notFoundCacheKey(origin, mediaId), marker).catch((e) => console.warn("Cache put failed:", errorSummary(e)));
   if (ctx) {
@@ -65,9 +71,9 @@ function rememberNotFound(cache: Cache | undefined, origin: string, mediaId: str
   return put;
 }
 
-function forBrowser(res: Response, method: string): Response {
+function forBrowser(res: Response, method: string, browserCacheSeconds: number): Response {
   const headers = new Headers(res.headers);
-  headers.set("Cache-Control", BROWSER_CACHE_CONTROL);
+  headers.set("Cache-Control", `public, max-age=${browserCacheSeconds}, immutable`);
   return new Response(method === "HEAD" ? null : res.body, { status: res.status, headers });
 }
 
@@ -90,7 +96,7 @@ export async function serveMedia(
   const key = cacheKey(url.origin, mediaId);
   if (cache) {
     const hit = await cache.match(key);
-    if (hit) return forBrowser(hit, request.method);
+    if (hit) return forBrowser(hit, request.method, cfg.browserCacheSeconds);
     // Asked about very recently and the backend said no: answer without asking again.
     if (await cache.match(notFoundCacheKey(url.origin, mediaId))) return notFound();
   }
@@ -103,7 +109,7 @@ export async function serveMedia(
     return unavailable();
   }
   if (!resolved || !STORAGE_KEY.test(resolved.storage_key)) {
-    await rememberNotFound(cache, url.origin, mediaId, ctx);
+    await rememberNotFound(cache, url.origin, mediaId, cfg.notFoundCacheSeconds, ctx);
     return notFound();
   }
 
@@ -115,7 +121,7 @@ export async function serveMedia(
     return unavailable();
   }
   if (!obj) {
-    await rememberNotFound(cache, url.origin, mediaId, ctx);
+    await rememberNotFound(cache, url.origin, mediaId, cfg.notFoundCacheSeconds, ctx);
     return notFound();
   }
 
@@ -124,7 +130,7 @@ export async function serveMedia(
     "Content-Length": String(obj.size),
     ETag: obj.httpEtag,
     "X-Content-Type-Options": "nosniff",
-    "Cache-Control": `public, max-age=${EDGE_CACHE_SECONDS}`,
+    "Cache-Control": `public, max-age=${cfg.edgeCacheSeconds}`,
   });
   const res = new Response(obj.body, { status: 200, headers });
   if (cache) {
@@ -133,5 +139,5 @@ export async function serveMedia(
     if (ctx) ctx.waitUntil(put);
     else await put;
   }
-  return forBrowser(res, request.method);
+  return forBrowser(res, request.method, cfg.browserCacheSeconds);
 }

@@ -34,6 +34,10 @@ binding = "IMAGES"
 
 [vars]
 WEBP_QUALITY = 85
+# Public image cache policy: immutable IDs, shorter edge freshness, brief 404 cache.
+MEDIA_BROWSER_CACHE_SECONDS = 31536000
+MEDIA_EDGE_CACHE_SECONDS = 86400
+MEDIA_NOT_FOUND_CACHE_SECONDS = 30
 
 # Worker logs in the Cloudflare dashboard (Workers & Pages -> worker -> Logs).
 [observability.logs]
@@ -60,6 +64,9 @@ binding = "IMAGES"
 
 [env.production.vars]
 WEBP_QUALITY = 85
+MEDIA_BROWSER_CACHE_SECONDS = 31536000
+MEDIA_EDGE_CACHE_SECONDS = 86400
+MEDIA_NOT_FOUND_CACHE_SECONDS = 30
 
 [env.production.observability.logs]
 enabled = true

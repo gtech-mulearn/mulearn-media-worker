@@ -1,8 +1,8 @@
 // All runtime settings come from the environment. Shared, non-secret values are
 // [vars] in wrangler.toml; per-environment values come from .env locally and from
 // GitHub environment secrets/variables in CI (see .github/workflows/deploy.yml).
-// Nothing here has a built-in default: a missing or invalid value is a
-// configuration error.
+// Required URLs and credentials have no built-in defaults. Cache tuning has
+// safe defaults matching wrangler.toml so existing local environments keep working.
 //
 // What may be uploaded, where it is stored and how big it may be is NOT
 // configured here: the backend decides that and puts it in each signed upload
@@ -19,6 +19,12 @@ export interface Config {
   /** Shared secret for backend <-> worker calls (X-Media-Service-Key header). */
   serviceSecret: string;
   webpQuality: number;
+  /** Browser max-age for immutable public media responses. */
+  browserCacheSeconds: number;
+  /** Worker edge-cache max-age for successfully resolved media. */
+  edgeCacheSeconds: number;
+  /** Worker edge-cache max-age for media IDs not found by the backend. */
+  notFoundCacheSeconds: number;
 }
 
 export type RawEnv = Record<string, unknown>;
@@ -42,6 +48,10 @@ function int(env: RawEnv, name: string, min: number, max: number): number {
     throw new ConfigError(`${name} must be a whole number from ${min} to ${max}`);
   }
   return n;
+}
+
+function intOrDefault(env: RawEnv, name: string, fallback: number, min: number, max: number): number {
+  return env[name] === undefined ? fallback : int(env, name, min, max);
 }
 
 function url(env: RawEnv, name: string): string {
@@ -110,6 +120,9 @@ export function loadConfig(env: RawEnv): Config {
     backendUrl: url(env, "BACKEND_URL"),
     serviceSecret: serviceSecret(env),
     webpQuality: int(env, "WEBP_QUALITY", 1, 100),
+    browserCacheSeconds: intOrDefault(env, "MEDIA_BROWSER_CACHE_SECONDS", 31_536_000, 0, 31_536_000),
+    edgeCacheSeconds: intOrDefault(env, "MEDIA_EDGE_CACHE_SECONDS", 86_400, 0, 31_536_000),
+    notFoundCacheSeconds: intOrDefault(env, "MEDIA_NOT_FOUND_CACHE_SECONDS", 30, 0, 3600),
   };
 }
 
